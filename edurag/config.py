@@ -1,13 +1,16 @@
 import os
 import sys
 from pathlib import Path
+from dotenv import load_dotenv
+
+ROOT = Path(__file__).resolve().parent.parent
+load_dotenv(ROOT / ".env")
 
 # video titles often contain emojis, which the default Windows console encoding can't print
 for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
         _stream.reconfigure(encoding="utf-8", errors="replace")
 
-ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
 AUDIO_DIR = DATA_DIR / "audio"
 META_DIR = DATA_DIR / "metadata"
@@ -20,6 +23,7 @@ for d in (AUDIO_DIR, META_DIR, TRANSCRIPT_DIR):
 PLAYLIST_REGISTRY = DATA_DIR / "playlists.json"
 DEFAULT_MAX_VIDEOS = 2          # videos processed per playlist unless the user asks for more
 MAX_VIDEO_SECONDS = 3 * 3600    # skip videos longer than this when Whisper would be needed
+DATABASE_URL = os.getenv("DATABASE_URL")
 
 
 def cookie_opts_from_env() -> dict:
