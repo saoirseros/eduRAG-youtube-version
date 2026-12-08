@@ -33,14 +33,19 @@ question -> embed -> top 5 chunks (weak matches dropped) -> Ollama llama3.2 -> a
 python -m venv .venv
 .\.venv\Scripts\python -m pip install -r requirements.txt
 
-# 2. Vector database (Qdrant) in Docker
+# 2. Configure local PostgreSQL credentials
+Copy-Item .env.example .env
+# Edit .env and use the same password in POSTGRES_PASSWORD and DATABASE_URL
+
+# 3. Databases (PostgreSQL and Qdrant) in Docker
 docker compose up -d
 
-# 3. Language model
+# 4. Language model
 ollama pull llama3.2
 ```
 
 The first run also downloads the embedding model (about 90 MB) and, if a video needs it, the Whisper `small` model (about 500 MB).
+PostgreSQL stores playlist, video and job records. Qdrant stores embeddings and searchable chunk text.
 
 ## Run
 
@@ -63,20 +68,27 @@ Each stage can also be run on its own:
 
 Stage-by-stage tools: `edurag.downloader`, `edurag.transcriber`, `edurag.chunker`, `edurag.indexer`.
 
+## Tests
+
+```powershell
+.\.venv\Scripts\python -m pytest
+```
+
 ## Project layout
 
 | Path | Purpose |
 |---|---|
 | `edurag/pipeline.py` | Runs every stage for a video or a whole playlist |
 | `edurag/jobs.py` | Background worker with cancel and restart recovery |
-| `edurag/playlists.py` | URL validation, playlist listing, registry (`data/playlists.json`) |
+| `edurag/playlists.py` | URL validation, playlist listing and progress registry |
+| `edurag/models.py`, `repository.py`, `db.py` | PostgreSQL schema and data access |
 | `edurag/captions.py` | YouTube captions (fast path) |
 | `edurag/transcriber.py` | Whisper fallback |
 | `edurag/chunker.py` | Timestamped chunks |
 | `edurag/embedder.py`, `vectorstore.py` | Embeddings and Qdrant |
 | `edurag/rag.py` | Retrieval and streamed answers |
 | `edurag/api.py`, `static/index.html` | Web server and UI |
-| `edurag/config.py` | Settings (models, chunk size, thresholds) |
+| `edurag/config.py` | Settings (database, models, chunk size, thresholds) |
 
 ## Configuration
 
@@ -90,7 +102,7 @@ Settings live in `edurag/config.py`. Optional environment variables:
 
 ## Notes
 
-- Downloaded audio, transcripts and the Qdrant data are stored in `data/` and `qdrant_storage/`. Both are git-ignored.
+- Downloaded audio and transcripts are in `data/`; Qdrant data is in `qdrant_storage/`; PostgreSQL data is in `postgres_data/`. These are git-ignored.
 - Never commit cookie files. `cookies*.txt` and `.env` are git-ignored.
 - The server binds to `127.0.0.1` only; it is not meant to be exposed to a network.
 - Answers come only from the retrieved transcript excerpts. If nothing relevant is found, the app says so instead of guessing.
