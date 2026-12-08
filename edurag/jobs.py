@@ -3,7 +3,7 @@ import logging
 import queue
 import threading
 
-from . import config, pipeline, playlists
+from . import config, pipeline, playlists, repository
 
 log = logging.getLogger("edurag")
 
@@ -13,6 +13,7 @@ _IN_PROGRESS = ("fetching info", "downloading audio", "transcribing", "indexing"
 
 def recover_interrupted() -> None:
     """After a restart, playlists left 'queued'/'building' are marked 'interrupted' so the user can resume."""
+    repository.recover_processing_jobs()
     for p in playlists.list_playlists():
         if p["state"] not in ("queued", "building"):
             continue
@@ -36,15 +37,18 @@ class JobRunner:
         with self._lock:
             return playlist_id in self._cancel_flags
 
-    def submit(self, playlist_id: str) -> bool:
-        """Queue a playlist build. Returns False if it is already queued or running."""
+    def submit(self, playlist_id: str) -> int | None:
+        """Queue a playlist build and return its database job id; return None if already active."""
         with self._lock:
             if playlist_id in self._cancel_flags:
-                return False
+                return None
+            job = repository.create_or_reuse_job(playlist_id)
+            if job["status"] == "done":
+                return job["id"]
             self._cancel_flags[playlist_id] = threading.Event()
         playlists.update_playlist(playlist_id, state="queued")
         self._queue.put(playlist_id)
-        return True
+        return job["id"]
 
     def cancel(self, playlist_id: str) -> bool:
         with self._lock:
@@ -58,13 +62,36 @@ class JobRunner:
         while True:
             playlist_id = self._queue.get()
             flag = self._cancel_flags[playlist_id]
+            job = None
             try:
+                job = repository.get_job_for_playlist(playlist_id)
+                if job is None:
+                    raise RuntimeError("The playlist job record no longer exists.")
                 if flag.is_set():
                     playlists.update_playlist(playlist_id, state="cancelled")
+                    repository.update_job_status(job["id"], "failed", "Cancelled by user")
                 else:
-                    pipeline.run_playlist(playlist_id, cookie_opts, flag.is_set)
-            except Exception:
+                    repository.update_job_status(job["id"], "processing")
+                    result = pipeline.run_playlist(playlist_id, cookie_opts, flag.is_set)
+                    failed = [v for v in result["videos"] if v["status"] == "failed"]
+                    if result["state"] == "cancelled":
+                        repository.update_job_status(job["id"], "failed", "Cancelled by user")
+                    elif result["state"] != "ready" or failed:
+                        details = "; ".join(
+                            f"{v['title']}: {v.get('error') or 'processing failed'}" for v in failed
+                        )
+                        repository.update_job_status(
+                            job["id"], "failed", details[:2000] or "Playlist processing did not complete."
+                        )
+                    else:
+                        repository.update_job_status(job["id"], "done")
+            except Exception as exc:
                 log.exception("playlist %s failed", playlist_id)
+                if job is not None:
+                    try:
+                        repository.update_job_status(job["id"], "failed", str(exc)[:2000])
+                    except Exception:
+                        log.exception("could not update failed status for playlist %s", playlist_id)
                 try:
                     playlists.update_playlist(playlist_id, state="failed")
                 except KeyError:

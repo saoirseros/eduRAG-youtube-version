@@ -2,9 +2,8 @@
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from . import config
 from .db import get_engine, get_session_factory
-from .models import Base, Playlist, Video
+from .models import Base, Job, Playlist, Video
 
 
 def initialize_database() -> None:
@@ -69,3 +68,69 @@ def import_registry(records: list[dict] | None = None) -> None:
 
     for record in records if records is not None else playlists.list_playlists():
         persist_playlist(record)
+
+
+def create_or_reuse_job(youtube_playlist_id: str) -> dict:
+    """Return the single job row for a playlist, resetting a failed job for retry."""
+    factory = get_session_factory()
+    with factory.begin() as session:
+        playlist = session.scalar(
+            select(Playlist).where(Playlist.youtube_playlist_id == youtube_playlist_id)
+        )
+        if playlist is None:
+            raise KeyError(youtube_playlist_id)
+        job = playlist.job
+        if job is None:
+            job = Job(playlist=playlist, status="pending")
+            session.add(job)
+            session.flush()
+        elif job.status == "failed":
+            job.status = "pending"
+            job.error_message = None
+        return {"id": job.id, "status": job.status}
+
+
+def get_job(job_id: int) -> dict | None:
+    with get_session_factory()() as session:
+        job = session.get(Job, job_id)
+        if job is None:
+            return None
+        return {
+            "id": job.id,
+            "playlist_id": job.playlist.youtube_playlist_id,
+            "playlist_title": job.playlist.title,
+            "status": job.status,
+            "error_message": job.error_message,
+            "created_at": job.created_at,
+            "updated_at": job.updated_at,
+        }
+
+
+def get_job_for_playlist(youtube_playlist_id: str) -> dict | None:
+    with get_session_factory()() as session:
+        playlist = session.scalar(
+            select(Playlist).where(Playlist.youtube_playlist_id == youtube_playlist_id)
+        )
+        if playlist is None or playlist.job is None:
+            return None
+        job = playlist.job
+        return {"id": job.id, "status": job.status}
+
+
+def update_job_status(job_id: int, status: str, error_message: str | None = None) -> None:
+    if status not in {"pending", "processing", "done", "failed"}:
+        raise ValueError(f"Unsupported job status: {status}")
+    with get_session_factory().begin() as session:
+        job = session.get(Job, job_id)
+        if job is None:
+            raise KeyError(job_id)
+        job.status = status
+        job.error_message = error_message
+
+
+def recover_processing_jobs() -> None:
+    """Move jobs left processing by a server crash back to pending for user-initiated resume."""
+    with get_session_factory().begin() as session:
+        for job in session.scalars(select(Job).where(Job.status == "processing")):
+            job.status = "pending"
+            job.error_message = None

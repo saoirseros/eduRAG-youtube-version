@@ -97,10 +97,27 @@ def add_playlist(req: AddPlaylistRequest):
 
 @app.post("/api/playlists/{playlist_id}/start")
 def start_playlist(playlist_id: str):
-    record = _get_or_404(playlist_id)
-    if not runner.submit(playlist_id):
+    _get_or_404(playlist_id)
+    try:
+        job_id = runner.submit(playlist_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Playlist is not stored in PostgreSQL.")
+    if job_id is None:
         raise HTTPException(status_code=409, detail="This playlist is already being built.")
-    return _public(playlists.get_playlist(record["id"]))
+    job = repository.get_job(job_id)
+    return {
+        "job_id": job_id,
+        "status": job["status"],
+        "playlist": _public(playlists.get_playlist(playlist_id)),
+    }
+
+
+@app.get("/api/jobs/{job_id}")
+def get_job_status(job_id: int):
+    job = repository.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    return job
 
 
 @app.post("/api/playlists/{playlist_id}/cancel")
