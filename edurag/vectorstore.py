@@ -41,7 +41,12 @@ def _point_id(chunk_id: str) -> str:
 
 def replace_video_chunks(video_id: str, chunks: list[dict], vectors: list[list[float]],
                          collection: str | None = None) -> None:
-    """Remove any old points for this video, then upload the fresh chunks with their vectors."""
+    """Replace points for a video; payload video_id is the unique YouTube ID used by PostgreSQL."""
+    if len(chunks) != len(vectors):
+        raise ValueError("Each chunk must have exactly one embedding vector.")
+    if any(chunk.get("video_id") != video_id for chunk in chunks):
+        raise ValueError("Every chunk must contain the matching YouTube video_id.")
+
     collection = collection or config.COLLECTION
     client = get_client()
     client.delete(
