@@ -8,7 +8,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import config, embedder, jobs, pipeline, playlists, rag, vectorstore
+from . import config, embedder, jobs, pipeline, playlists, rag, repository, vectorstore
 
 STATIC_DIR = Path(__file__).parent / "static"
 log = logging.getLogger("edurag")
@@ -17,11 +17,13 @@ runner = jobs.JobRunner()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    repository.initialize_database()
     embedder.embed_query("warm up")  # load the embedding model now so the first question isn't slow
     try:
         playlists.seed_existing_collection()
     except Exception:
         log.warning("could not register the existing collection (is Qdrant running?)", exc_info=True)
+    repository.import_registry()
     jobs.recover_interrupted()
     runner.start()
     yield

@@ -94,6 +94,9 @@ def register_playlist(playlist: dict, max_videos: int) -> dict:
             "created_at": old.get("created_at") or time.time(),
             "videos": videos,
         }
+        from .repository import persist_playlist
+
+        persist_playlist(record)
         data[playlist["id"]] = record
         _save(data)
         return record
